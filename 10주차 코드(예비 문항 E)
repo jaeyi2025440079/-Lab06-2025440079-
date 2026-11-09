@@ -7,24 +7,36 @@ input add_sel;
 output reg dac_csn, dac_Idacn, dac_wrn, dac_a_b;
 output reg [7:0] dac_d;
 output reg [7:0] led_out;
-
 output reg [7:0] seg_data;
 output reg [7:0] seg_sel;
-
-output LCD_E;
-output reg LCD_RS, LCD_RW;
+output LCD_E, LCD_RS, LCD_RW;
 output reg [7:0] LCD_DATA;
+
+wire LCD_E;
+reg LCD_RS, LCD_RW;
 
 reg [7:0] dac_d_temp;
 reg [7:0] cnt;
 wire [5:0] btn_t;
 reg [1:0] state;
 
+reg [7:0] lcd_cnt;
+reg [2:0] lcd_state;
+
 parameter DELAY   = 2'b00,
           SET_WRN = 2'b01,
           UP_DATA = 2'b10;
 
-oneshot_universal #(.WIDTH(6)) uut(clk, rst, {btn[5:0]}, {btn_t[5:0]});
+parameter L_DELAY      = 3'b000,
+          FUNCTION_SET = 3'b001,
+          ENTRY_MODE   = 3'b010,
+          DISP_ONOFF   = 3'b011,
+          LINE1        = 3'b100,
+          LINE2        = 3'b101,
+          DELAY_T      = 3'b110,
+          CLEAR_DISP   = 3'b111;
+
+oneshot_universal #(.WIDTH(6)) uu(clk, rst, {btn[5:0]}, {btn_t[5:0]});
 
 
 always @(posedge clk or negedge rst) begin
@@ -97,60 +109,30 @@ always @(posedge clk) begin
 end
 
 
-wire [3:0] hun, ten, one;
+always @(posedge clk or negedge rst) begin
+    if(!rst) begin
+        seg_sel  <= 8'b1111_1110;
+        seg_data <= 8'b0000_0000;
+    end
+    else begin
+        case(seg_sel)
+            8'b1111_1110 : begin seg_sel <= 8'b1111_1101; seg_data <= dac_d_temp[1] ? 8'b0110_0000 : 8'b1111_1100; 
+            8'b1111_1101 : begin seg_sel <= 8'b1111_1011; seg_data <= dac_d_temp[2] ? 8'b0110_0000 : 8'b1111_1100; 
+            8'b1111_1011 : begin seg_sel <= 8'b1111_0111; seg_data <= dac_d_temp[3] ? 8'b0110_0000 : 8'b1111_1100; 
+            8'b1111_0111 : begin seg_sel <= 8'b1110_1111; seg_data <= dac_d_temp[4] ? 8'b0110_0000 : 8'b1111_1100; 
+            8'b1110_1111 : begin seg_sel <= 8'b1101_1111; seg_data <= dac_d_temp[5] ? 8'b0110_0000 : 8'b1111_1100; 
+            8'b1101_1111 : begin seg_sel <= 8'b1011_1111; seg_data <= dac_d_temp[6] ? 8'b0110_0000 : 8'b1111_1100; 
+            8'b1011_1111 : begin seg_sel <= 8'b0111_1111; seg_data <= dac_d_temp[7] ? 8'b0110_0000 : 8'b1111_1100; 
+            default      : begin seg_sel <= 8'b1111_1110; seg_data <= dac_d_temp[0] ? 8'b0110_0000 : 8'b1111_1100; 
+        endcase
+    end
+end
 
-assign hun = dac_d_temp / 100;
-assign ten = (dac_d_temp / 10) % 10;
-assign one = dac_d_temp % 10;
-
-
-reg [3:0] bcd;
 
 always @(posedge clk or negedge rst) begin
-    if(!rst) seg_sel <= 8'b1111_1110;
-    else     seg_sel <= {seg_sel[6:0], seg_sel[7]};
-end
-
-always @(*) begin
-    case(seg_sel)
-        8'b1111_1110 : bcd = one;
-        8'b1111_1101 : bcd = ten;
-        8'b1111_1011 : bcd = hun;
-        default      : bcd = 4'd10;
-    endcase
-end
-
-always @(*) begin
-    case(bcd)            
-        4'd0 : seg_data = 8'b1111_1100;
-        4'd1 : seg_data = 8'b0110_0000;
-        4'd2 : seg_data = 8'b1101_1010;
-        4'd3 : seg_data = 8'b1111_0010;
-        4'd4 : seg_data = 8'b0110_0110;
-        4'd5 : seg_data = 8'b1011_0110;
-        4'd6 : seg_data = 8'b1011_1110;
-        4'd7 : seg_data = 8'b1110_0000;
-        4'd8 : seg_data = 8'b1111_1110;
-        4'd9 : seg_data = 8'b1111_0110;
-        default : seg_data = 8'b0000_0000;
-    endcase
-end
-
-
-reg [2:0] lcd_state;
-reg [7:0] lcd_cnt;
-
-parameter L_DELAY      = 3'b000,
-          FUNCTION_SET = 3'b001,
-          ENTRY_MODE   = 3'b010,
-          DISP_ONOFF   = 3'b011,
-          LINE1        = 3'b100,
-          LINE2        = 3'b101,
-          DELAY_T      = 3'b110,
-          CLEAR_DISP   = 3'b111;
-
-always @(posedge clk or negedge rst) begin
-    if(!rst) lcd_state <= L_DELAY;
+    if(!rst) begin
+        lcd_state <= L_DELAY;
+    end
     else begin
         case(lcd_state)
             L_DELAY      : if(lcd_cnt == 70) lcd_state <= FUNCTION_SET;
@@ -166,75 +148,95 @@ always @(posedge clk or negedge rst) begin
 end
 
 always @(posedge clk or negedge rst) begin
-    if(!rst) lcd_cnt <= 0;
+    if(!rst)
+        lcd_cnt <= 8'b0000_0000;
     else begin
         case(lcd_state)
-            L_DELAY      : if(lcd_cnt >= 70) lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
-            FUNCTION_SET : if(lcd_cnt >= 30) lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
-            DISP_ONOFF   : if(lcd_cnt >= 30) lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
-            ENTRY_MODE   : if(lcd_cnt >= 30) lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
-            LINE1        : if(lcd_cnt >= 20) lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
-            LINE2        : if(lcd_cnt >= 20) lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
-            DELAY_T      : if(lcd_cnt >= 5)  lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
-            CLEAR_DISP   : if(lcd_cnt >= 5)  lcd_cnt <= 0; else lcd_cnt <= lcd_cnt + 1;
+            L_DELAY :
+                if(lcd_cnt >= 70) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
+            FUNCTION_SET :
+                if(lcd_cnt >= 30) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
+            DISP_ONOFF :
+                if(lcd_cnt >= 30) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
+            ENTRY_MODE :
+                if(lcd_cnt >= 30) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
+            LINE1 :
+                if(lcd_cnt >= 20) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
+            LINE2 :
+                if(lcd_cnt >= 20) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
+            DELAY_T :
+                if(lcd_cnt >= 5) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
+            CLEAR_DISP :
+                if(lcd_cnt >= 5) lcd_cnt <= 0;
+                else lcd_cnt <= lcd_cnt + 1;
         endcase
     end
 end
 
 always @(posedge clk or negedge rst) begin
-    if(!rst) {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_1_0000_0000;
+    if(!rst)
+        {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_0001;
     else begin
         case(lcd_state)
-            FUNCTION_SET : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0011_1000;
-            DISP_ONOFF   : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_1100;
-            ENTRY_MODE   : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_0110;
+            FUNCTION_SET :
+                {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0011_1000;
+            DISP_ONOFF :
+                {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_1100;
+            ENTRY_MODE :
+                {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_0110;
             LINE1 : begin
-                case(lcd_cnt)                                          // "DAC INPUT VALUE "
-                    0  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_1000_0000; // address 00
-                    1  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0100; // D
-                    2  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0001; // A
-                    3  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0011; // C
-                    4  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000; // (space)
-                    5  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1001; // I
-                    6  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1110; // N
-                    7  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0000; // P
-                    8  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0101; // U
-                    9  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0100; // T
-                    10 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000; // (space)
-                    11 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0110; // V
-                    12 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0001; // A
-                    13 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1100; // L
-                    14 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0101; // U
-                    15 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0101; // E
-                    16 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000; // (space)
-                    default : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_1_0000_0000;
+                case(lcd_cnt)
+                    0  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_1000_0000; 
+                    1  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0100; 
+                    2  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0001; 
+                    3  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0011; 
+                    4  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000; 
+                    5  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1001;
+                    6  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1110; 
+                    7  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0000; 
+                    8  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0101; 
+                    9  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0100; 
+                    10 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000; 
+                    11 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000; 
+                    12 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1111;
+                    13 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0101; 
+                    14 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0101_0100; 
+                    15 : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000;
+                    16 : {LCD_RS, LCD_RW, LCD_DATA} <= add_sel ? 10'b1_0_0100_0010 : 10'b1_0_0100_0001; 
+                    default : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_1100;
                 endcase
             end
             LINE2 : begin
-                case(lcd_cnt)                                          // "D:123 B:01111011"
-                    0  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_1100_0000; // address 40
-                    1  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0100; // D
-                    2  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0011_1010; // :
-                    3  : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 4'b0011, hun};
-                    4  : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 4'b0011, ten};
-                    5  : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 4'b0011, one};
-                    6  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0010_0000; // (space)
-                    7  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0010; // B
-                    8  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0011_1010; // :
-                    9  : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[7]};
-                    10 : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[6]};
-                    11 : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[5]};
-                    12 : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[4]};
-                    13 : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[3]};
-                    14 : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[2]};
-                    15 : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[1]};
-                    16 : {LCD_RS, LCD_RW, LCD_DATA} <= {2'b1_0, 7'b0011_000, dac_d_temp[0]};
-                    default : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_1_0000_0000;
+                case(lcd_cnt)
+                    0  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_1100_0000; 
+                    1  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_0010; 
+                    2  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1001; 
+                    3  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0100_1110;
+                    4  : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_0_0011_1010; 
+                    5  : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[7] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000; 
+                    6  : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[6] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000;
+                    7  : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[5] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000;
+                    8  : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[4] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000;
+                    9  : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[3] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000;
+                    10 : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[2] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000;
+                    11 : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[1] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000;
+                    12 : {LCD_RS, LCD_RW, LCD_DATA} <= dac_d_temp[0] ? 10'b1_0_0011_0001 : 10'b1_0_0011_0000;
+                    default : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_1100;
                 endcase
             end
-            DELAY_T    : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_0010;
-            CLEAR_DISP : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_0001;
-            default    : {LCD_RS, LCD_RW, LCD_DATA} <= 10'b1_1_0000_0000;
+            DELAY_T :
+                {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_0010;
+            CLEAR_DISP :
+                {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_0001;
+            default :
+                {LCD_RS, LCD_RW, LCD_DATA} <= 10'b0_0_0000_1100;
         endcase
     end
 end
@@ -243,16 +245,19 @@ assign LCD_E = clk;
 
 endmodule
 
+
 module oneshot_universal(clk, rst, btn, btn_trig);
+
 parameter WIDTH = 1;
 input clk, rst;
 input [WIDTH-1:0] btn;
 reg [WIDTH-1:0] btn_reg;
 output reg [WIDTH-1:0] btn_trig;
-always @(posedge clk or negedge rst) begin
+
+always @(negedge rst or posedge clk) begin
     if(!rst) begin
-        btn_reg <= {WIDTH{1'b0}};
-        btn_trig <= {WIDTH{1'b0}};
+       btn_reg <= {WIDTH{1'b0}};
+       btn_trig <= {WIDTH{1'b0}};
     end
     else begin
        btn_reg <= btn;
