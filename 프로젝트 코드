@@ -1,0 +1,536 @@
+module final_project05(
+    input        clk,         
+    input        rst,          
+    input  [1:0] speed,        
+    input        btn_hour,    
+    input        btn_emg,      
+
+  
+    output       N_RED, N_YELLOW, N_LEFT, N_GREEN,
+    output       S_RED, S_YELLOW, S_LEFT, S_GREEN,
+    output       E_RED, E_YELLOW, E_LEFT, E_GREEN,
+    output       W_RED, W_YELLOW, W_LEFT, W_GREEN,
+
+   
+    output       N_W_RED, N_W_GREEN,
+    output       S_W_RED, S_W_GREEN,
+    output       E_W_RED, E_W_GREEN,
+    output       W_W_RED, W_W_GREEN,
+
+    output       LCD_E, LCD_RS, LCD_RW,
+    output [7:0] LCD_DATA
+);
+
+
+    
+    localparam [2:0] ST_A = 3'd0, ST_B = 3'd1, ST_C = 3'd2, ST_D = 3'd3,
+                     ST_E = 3'd4, ST_F = 3'd5, ST_G = 3'd6, ST_H = 3'd7;
+
+  
+    localparam [3:0] C_RED  = 4'b1000,
+                     C_YEL  = 4'b0100,
+                     C_LEFT = 4'b0010,
+                     C_GRN  = 4'b0001,
+                     C_GL   = 4'b0011;   
+
+   
+    localparam [1:0] W_RED_ = 2'b10,
+                     W_GRN_ = 2'b01,
+                     W_OFF_ = 2'b00;     
+
+   
+    localparam [2:0] P_GREEN    = 3'd0, 
+                     P_BLINK    = 3'd1,  
+                     P_YELLOW   = 3'd2,  
+                     P_EMG_WAIT = 3'd3,  
+                     P_EMG_A    = 3'd4, 
+                     P_EMG_YEL  = 3'd5;  
+
+    localparam integer DAY_HALF   = 2500;   
+    localparam integer NIGHT_HALF = 5000;  
+    localparam integer YELLOW_T   = 1000;   
+    localparam integer BLINK_T    = 500;   
+    localparam integer EMG_WAIT_T = 1000;   
+    localparam integer EMG_A_T    = 15000;  
+
+    reg  [2:0] step       = 3'd0;    
+    reg  [2:0] phase      = 3'd0;    
+    reg  [2:0] save_step  = 3'd0;    
+    reg        night_mode = 1'b0;    
+    integer    cnt        = 0;       
+    integer    half;                 
+
+    reg        blink      = 1'b1;   
+    integer    b_cnt      = 0;      
+
+   
+    reg  [4:0] hour       = 5'd8;
+    reg  [5:0] min        = 6'd0;
+    reg  [5:0] sec        = 6'd0;
+    integer    t_cnt      = 0;
+    integer    sec_limit;
+
+    wire       night_now;            
+    wire       btn_trig;             
+    wire       emg_trig;             
+
+    
+    reg  [2:0] cur_state;
+    reg  [3:0] n_car, s_car, e_car, w_car;
+    reg  [1:0] n_walk, s_walk, e_walk, w_walk;
+    reg  [3:0] n_car_o, s_car_o, e_car_o, w_car_o;
+    reg  [1:0] n_walk_o, s_walk_o, e_walk_o, w_walk_o;
+
+   
+    oneshot_universal #(.WIDTH(1)) U_ONESHOT_HOUR (
+        .clk      (clk),
+        .rst      (rst),
+        .btn      (btn_hour),
+        .btn_trig (btn_trig)
+    );
+
+    oneshot_universal #(.WIDTH(1)) U_ONESHOT_EMG (
+        .clk      (clk),
+        .rst      (rst),
+        .btn      (btn_emg),
+        .btn_trig (emg_trig)
+    );
+
+   
+    always @(*) begin
+        case (speed)
+            2'b00   : sec_limit = 1000;  
+            2'b01   : sec_limit = 100;   
+            2'b10   : sec_limit = 10;    
+            2'b11   : sec_limit = 5;     
+            default : sec_limit = 1000;
+        endcase
+    end
+
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            t_cnt <= 0;
+            hour  <= 5'd8;
+            min   <= 6'd0;
+            sec   <= 6'd0;
+        end
+        else begin
+            
+            if (t_cnt >= sec_limit - 1) begin
+                t_cnt <= 0;
+                if (sec == 6'd59) begin
+                    sec <= 6'd0;
+                    if (min == 6'd59) begin
+                        min <= 6'd0;
+                        hour <= (hour == 5'd23) ? 5'd0 : hour + 5'd1;
+                    end
+                    else begin
+                        min <= min + 6'd1;
+                    end
+                end
+                else begin
+                    sec <= sec + 6'd1;
+                end
+            end
+            else begin
+                t_cnt <= t_cnt + 1;
+            end
+
+           
+            if (btn_trig) begin
+                hour <= (hour == 5'd23) ? 5'd0 : hour + 5'd1;
+            end
+        end
+    end
+
+    
+    assign night_now = (hour >= 5'd23) || (hour < 5'd8);
+
+   
+    always @(*) begin
+        half = night_mode ? NIGHT_HALF : DAY_HALF;
+    end
+
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            step       <= 3'd0;
+            phase      <= P_GREEN;
+            cnt        <= 0;
+            night_mode <= 1'b0;
+            save_step  <= 3'd0;
+        end
+       
+        else if (emg_trig && (phase == P_GREEN || phase == P_BLINK || phase == P_YELLOW)) begin
+            save_step <= step;
+            phase     <= P_EMG_WAIT;
+            cnt       <= 0;
+        end
+        else begin
+            case (phase)
+                P_GREEN : begin
+                    if (cnt >= half - 1) begin
+                        phase <= P_BLINK;
+                        cnt   <= 0;
+                    end
+                    else cnt <= cnt + 1;
+                end
+
+                P_BLINK : begin
+                    if (cnt >= half - 1) begin
+                        phase <= P_YELLOW;
+                        cnt   <= 0;
+                    end
+                    else cnt <= cnt + 1;
+                end
+
+                P_YELLOW : begin
+                    if (cnt >= YELLOW_T - 1) begin
+                        phase <= P_GREEN;
+                        cnt   <= 0;
+                        
+                        if (night_now != night_mode) begin
+                            night_mode <= night_now;
+                            step       <= 3'd0;
+                        end
+                        else begin
+                            step <= (step == 3'd5) ? 3'd0 : step + 3'd1;
+                        end
+                    end
+                    else cnt <= cnt + 1;
+                end
+
+               
+                P_EMG_WAIT : begin
+                    if (cnt >= EMG_WAIT_T - 1) begin
+                        phase <= P_EMG_A;
+                        cnt   <= 0;
+                    end
+                    else cnt <= cnt + 1;
+                end
+
+                P_EMG_A : begin
+                    if (cnt >= EMG_A_T - 1) begin
+                        phase <= P_EMG_YEL;
+                        cnt   <= 0;
+                    end
+                    else cnt <= cnt + 1;
+                end
+
+                P_EMG_YEL : begin
+                    if (cnt >= YELLOW_T - 1) begin
+                        phase <= P_GREEN;
+                        cnt   <= 0;
+                        step  <= save_step;  
+                    end
+                    else cnt <= cnt + 1;
+                end
+
+                default : begin
+                    phase <= P_GREEN;
+                    cnt   <= 0;
+                end
+            endcase
+        end
+    end
+
+  
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            blink <= 1'b1;
+            b_cnt <= 0;
+        end
+        else if (phase == P_BLINK) begin
+            if (b_cnt >= BLINK_T - 1) begin
+                b_cnt <= 0;
+                blink <= ~blink;
+            end
+            else b_cnt <= b_cnt + 1;
+        end
+        else begin
+            blink <= 1'b1;
+            b_cnt <= 0;
+        end
+    end
+
+   
+    always @(*) begin
+        case ({night_mode, step})
+            
+            4'b0_000 : cur_state = ST_A;
+            4'b0_001 : cur_state = ST_D;
+            4'b0_010 : cur_state = ST_F;
+            4'b0_011 : cur_state = ST_E;
+            4'b0_100 : cur_state = ST_G;
+            4'b0_101 : cur_state = ST_E; // 주간 순서 : A -> D -> F -> E -> G -> E
+
+           
+            4'b1_000 : cur_state = ST_B;
+            4'b1_001 : cur_state = ST_A;
+            4'b1_010 : cur_state = ST_C;
+            4'b1_011 : cur_state = ST_A;
+            4'b1_100 : cur_state = ST_E;
+            4'b1_101 : cur_state = ST_H;  // 야간 순서 : B -> A -> C -> A -> E -> H
+
+            default  : cur_state = ST_A;
+        endcase
+
+       
+        if (phase == P_EMG_A || phase == P_EMG_YEL) begin
+            cur_state = ST_A;
+        end
+    end
+
+   
+    always @(*) begin
+        case (cur_state)
+            ST_A : begin
+                n_car = C_GRN;  s_car = C_GRN;  e_car = C_RED;  w_car = C_RED;
+                n_walk = W_RED_; s_walk = W_RED_; e_walk = W_GRN_; w_walk = W_GRN_;
+            end
+            ST_B : begin
+                n_car = C_GL;   s_car = C_RED;  e_car = C_RED;  w_car = C_RED;
+                n_walk = W_RED_; s_walk = W_RED_; e_walk = W_GRN_; w_walk = W_RED_;
+            end
+            ST_C : begin
+                n_car = C_RED;  s_car = C_GL;   e_car = C_RED;  w_car = C_RED;
+                n_walk = W_RED_; s_walk = W_RED_; e_walk = W_RED_; w_walk = W_GRN_;
+            end
+            ST_D : begin
+                n_car = C_LEFT; s_car = C_LEFT; e_car = C_RED;  w_car = C_RED;
+                n_walk = W_RED_; s_walk = W_RED_; e_walk = W_RED_; w_walk = W_RED_;
+            end
+            ST_E : begin
+                n_car = C_RED;  s_car = C_RED;  e_car = C_GRN;  w_car = C_GRN;
+                n_walk = W_GRN_; s_walk = W_GRN_; e_walk = W_RED_; w_walk = W_RED_;
+            end
+            ST_F : begin
+                n_car = C_RED;  s_car = C_RED;  e_car = C_RED;  w_car = C_GL;
+                n_walk = W_GRN_; s_walk = W_RED_; e_walk = W_RED_; w_walk = W_RED_;
+            end
+            ST_G : begin
+                n_car = C_RED;  s_car = C_RED;  e_car = C_GL;   w_car = C_RED;
+                n_walk = W_RED_; s_walk = W_GRN_; e_walk = W_RED_; w_walk = W_RED_;
+            end
+            ST_H : begin
+                n_car = C_RED;  s_car = C_RED;  e_car = C_LEFT; w_car = C_LEFT;
+                n_walk = W_RED_; s_walk = W_RED_; e_walk = W_RED_; w_walk = W_RED_;
+            end
+            default : begin
+                n_car = C_RED;  s_car = C_RED;  e_car = C_RED;  w_car = C_RED;
+                n_walk = W_RED_; s_walk = W_RED_; e_walk = W_RED_; w_walk = W_RED_;
+            end
+        endcase
+    end
+
+   
+    always @(*) begin
+        n_car_o  = n_car;   s_car_o  = s_car;   e_car_o  = e_car;   w_car_o  = w_car;
+        n_walk_o = n_walk;  s_walk_o = s_walk;  e_walk_o = e_walk;  w_walk_o = w_walk;
+
+      
+        if (phase == P_YELLOW || phase == P_EMG_WAIT || phase == P_EMG_YEL) begin
+            if (n_car != C_RED) n_car_o = C_YEL;
+            if (s_car != C_RED) s_car_o = C_YEL;
+            if (e_car != C_RED) e_car_o = C_YEL;
+            if (w_car != C_RED) w_car_o = C_YEL;
+
+            n_walk_o = W_RED_; s_walk_o = W_RED_; e_walk_o = W_RED_; w_walk_o = W_RED_;
+        end
+       
+        else if (phase == P_BLINK && blink == 1'b0) begin
+            if (n_walk == W_GRN_) n_walk_o = W_OFF_;
+            if (s_walk == W_GRN_) s_walk_o = W_OFF_;
+            if (e_walk == W_GRN_) e_walk_o = W_OFF_;
+            if (w_walk == W_GRN_) w_walk_o = W_OFF_;
+        end
+    end
+
+    
+    assign {E_RED, E_YELLOW, E_GREEN, E_LEFT} = n_car_o;   
+    assign {S_RED, S_YELLOW, S_GREEN, S_LEFT} = s_car_o;  
+    assign {N_RED, N_YELLOW, N_GREEN, N_LEFT} = e_car_o;   
+    assign {W_RED, W_YELLOW, W_GREEN, W_LEFT} = w_car_o;   
+
+   
+    assign {E_W_RED, E_W_GREEN} = n_walk_o;                
+    assign {S_W_RED, S_W_GREEN} = s_walk_o;               
+    assign {N_W_RED, N_W_GREEN} = e_walk_o;                
+    assign {W_W_RED, W_W_GREEN} = w_walk_o;                
+    
+    wire [7:0] st_letter;
+    assign st_letter = "A" + cur_state;  
+
+    text_lcd U_TEXT_LCD (
+        .clk      (clk),
+        .rst      (rst),
+        .hour     (hour),
+        .min      (min),
+        .sec      (sec),
+        .st_char  (st_letter),
+        .night    (night_mode),
+        .LCD_E    (LCD_E),
+        .LCD_RS   (LCD_RS),
+        .LCD_RW   (LCD_RW),
+        .LCD_DATA (LCD_DATA)
+    );
+
+endmodule
+
+
+module text_lcd(
+    input        clk, rst,
+    input  [4:0] hour,
+    input  [5:0] min, sec,
+    input  [7:0] st_char,
+    input        night,
+    output       LCD_E,
+    output reg   LCD_RS, LCD_RW,
+    output reg [7:0] LCD_DATA
+);
+
+    localparam [2:0] DELAY        = 3'b000,
+                     FUNCTION_SET = 3'b001,
+                     ENTRY_MODE   = 3'b010,
+                     DISP_ONOFF   = 3'b011,
+                     LINE1        = 3'b100,
+                     LINE2        = 3'b101,
+                     DELAY_T      = 3'b110,
+                     CLEAR_DISP   = 3'b111;
+
+    reg [2:0] state;
+    integer   cnt;
+
+  
+    always @(posedge clk or posedge rst) begin
+        if (rst) state <= DELAY;
+        else begin
+            case (state)
+                DELAY        : if (cnt == 70)  state <= FUNCTION_SET;
+                FUNCTION_SET : if (cnt == 30)  state <= DISP_ONOFF;
+                DISP_ONOFF   : if (cnt == 30)  state <= ENTRY_MODE;
+                ENTRY_MODE   : if (cnt == 30)  state <= LINE1;
+                LINE1        : if (cnt == 20)  state <= LINE2;
+                LINE2        : if (cnt == 20)  state <= DELAY_T;
+                DELAY_T      : if (cnt == 100) state <= LINE1;  
+                CLEAR_DISP   : if (cnt == 200) state <= LINE1;
+                default      : state <= DELAY;
+            endcase
+        end
+    end
+
+ 
+    always @(posedge clk or posedge rst) begin
+        if (rst) cnt <= 0;
+        else begin
+            case (state)
+                DELAY        : cnt <= (cnt >= 70)  ? 0 : cnt + 1;
+                FUNCTION_SET : cnt <= (cnt >= 30)  ? 0 : cnt + 1;
+                DISP_ONOFF   : cnt <= (cnt >= 30)  ? 0 : cnt + 1;
+                ENTRY_MODE   : cnt <= (cnt >= 30)  ? 0 : cnt + 1;
+                LINE1        : cnt <= (cnt >= 20)  ? 0 : cnt + 1;
+                LINE2        : cnt <= (cnt >= 20)  ? 0 : cnt + 1;
+                DELAY_T      : cnt <= (cnt >= 100) ? 0 : cnt + 1;
+                CLEAR_DISP   : cnt <= (cnt >= 200) ? 0 : cnt + 1;
+                default      : cnt <= 0;
+            endcase
+        end
+    end
+
+    
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            LCD_RS   <= 1'b1;
+            LCD_RW   <= 1'b1;
+            LCD_DATA <= 8'b0000_0000;
+        end
+        else begin
+            case (state)
+                FUNCTION_SET : begin LCD_RS <= 1'b0; LCD_RW <= 1'b0; LCD_DATA <= 8'b0011_1000; end
+                DISP_ONOFF   : begin LCD_RS <= 1'b0; LCD_RW <= 1'b0; LCD_DATA <= 8'b0000_1100; end
+                ENTRY_MODE   : begin LCD_RS <= 1'b0; LCD_RW <= 1'b0; LCD_DATA <= 8'b0000_0110; end
+
+               
+                LINE1 : begin
+                    LCD_RW <= 1'b0;
+                    case (cnt)
+                        0  : begin LCD_RS <= 1'b0; LCD_DATA <= 8'b1000_0000; end 
+                        1  : begin LCD_RS <= 1'b1; LCD_DATA <= "T"; end
+                        2  : begin LCD_RS <= 1'b1; LCD_DATA <= "i"; end
+                        3  : begin LCD_RS <= 1'b1; LCD_DATA <= "m"; end
+                        4  : begin LCD_RS <= 1'b1; LCD_DATA <= "e"; end
+                        5  : begin LCD_RS <= 1'b1; LCD_DATA <= " "; end
+                        6  : begin LCD_RS <= 1'b1; LCD_DATA <= ":"; end
+                        7  : begin LCD_RS <= 1'b1; LCD_DATA <= " "; end
+                        8  : begin LCD_RS <= 1'b1; LCD_DATA <= "0" + (hour / 10); end
+                        9  : begin LCD_RS <= 1'b1; LCD_DATA <= "0" + (hour % 10); end
+                        10 : begin LCD_RS <= 1'b1; LCD_DATA <= ":"; end
+                        11 : begin LCD_RS <= 1'b1; LCD_DATA <= "0" + (min / 10); end
+                        12 : begin LCD_RS <= 1'b1; LCD_DATA <= "0" + (min % 10); end
+                        13 : begin LCD_RS <= 1'b1; LCD_DATA <= ":"; end
+                        14 : begin LCD_RS <= 1'b1; LCD_DATA <= "0" + (sec / 10); end
+                        15 : begin LCD_RS <= 1'b1; LCD_DATA <= "0" + (sec % 10); end
+                        default : begin LCD_RS <= 1'b1; LCD_DATA <= " "; end
+                    endcase
+                end
+
+                
+                LINE2 : begin
+                    LCD_RW <= 1'b0;
+                    case (cnt)
+                        0  : begin LCD_RS <= 1'b0; LCD_DATA <= 8'b1100_0000; end 
+                        1  : begin LCD_RS <= 1'b1; LCD_DATA <= "S"; end
+                        2  : begin LCD_RS <= 1'b1; LCD_DATA <= "t"; end
+                        3  : begin LCD_RS <= 1'b1; LCD_DATA <= "a"; end
+                        4  : begin LCD_RS <= 1'b1; LCD_DATA <= "t"; end
+                        5  : begin LCD_RS <= 1'b1; LCD_DATA <= "e"; end
+                        6  : begin LCD_RS <= 1'b1; LCD_DATA <= " "; end
+                        7  : begin LCD_RS <= 1'b1; LCD_DATA <= ":"; end
+                        8  : begin LCD_RS <= 1'b1; LCD_DATA <= " "; end
+                        9  : begin LCD_RS <= 1'b1; LCD_DATA <= st_char; end
+                        10 : begin LCD_RS <= 1'b1; LCD_DATA <= "("; end
+                        11 : begin LCD_RS <= 1'b1; LCD_DATA <= night ? "n" : "d"; end
+                        12 : begin LCD_RS <= 1'b1; LCD_DATA <= night ? "i" : "a"; end
+                        13 : begin LCD_RS <= 1'b1; LCD_DATA <= night ? "g" : "y"; end
+                        14 : begin LCD_RS <= 1'b1; LCD_DATA <= night ? "h" : ")"; end
+                        15 : begin LCD_RS <= 1'b1; LCD_DATA <= night ? "t" : " "; end
+                        16 : begin LCD_RS <= 1'b1; LCD_DATA <= night ? ")" : " "; end
+                        default : begin LCD_RS <= 1'b1; LCD_DATA <= " "; end
+                    endcase
+                end
+
+                DELAY_T    : begin LCD_RS <= 1'b0; LCD_RW <= 1'b0; LCD_DATA <= 8'b0000_1100; end
+                CLEAR_DISP : begin LCD_RS <= 1'b0; LCD_RW <= 1'b0; LCD_DATA <= 8'b0000_0001; end
+                default    : begin LCD_RS <= 1'b1; LCD_RW <= 1'b1; LCD_DATA <= 8'b0000_0000; end
+            endcase
+        end
+    end
+
+    assign LCD_E = clk;
+
+endmodule
+
+
+
+module oneshot_universal #(
+    parameter WIDTH = 1
+)(
+    input                  clk,
+    input                  rst,
+    input      [WIDTH-1:0] btn,
+    output reg [WIDTH-1:0] btn_trig
+);
+
+    reg [WIDTH-1:0] btn_reg;
+
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            btn_reg  <= {WIDTH{1'b0}};
+            btn_trig <= {WIDTH{1'b0}};
+        end
+        else begin
+            btn_reg  <= btn;
+            btn_trig <= btn & ~btn_reg;
+        end
+    end
+
+endmodule
